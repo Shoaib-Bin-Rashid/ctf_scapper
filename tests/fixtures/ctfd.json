@@ -1,0 +1,29 @@
+{
+  "/api/v1/challenges": {
+    "success": true,
+    "data": [
+      {"id": 1, "name": "Baby SQLi", "category": "Web", "value": 100},
+      {"id": 2, "name": "RSA: Warmup", "category": "Crypto", "value": 200},
+      {"id": 3, "name": "Broken", "category": "Misc", "value": 50}
+    ]
+  },
+  "/api/v1/challenges/1": {
+    "success": true,
+    "data": {
+      "id": 1, "name": "Baby SQLi", "category": "Web", "value": 100, "solves": 42,
+      "description": "<p>Log in as <b>admin</b>.</p><p>Flag format: <code>flag{...}</code></p>",
+      "tags": [{"value": "sqli"}, {"value": "easy"}],
+      "files": ["/files/0a1b2c/app.zip?token=synthetic-token"]
+    }
+  },
+  "/api/v1/challenges/2": {
+    "success": true,
+    "data": {
+      "id": 2, "name": "RSA: Warmup", "category": "Crypto", "value": 200, "solves": 7,
+      "description": "n is small.",
+      "tags": ["rsa"],
+      "files": []
+    }
+  },
+  "/api/v1/challenges/3": {"success": false, "message": "not found"}
+}

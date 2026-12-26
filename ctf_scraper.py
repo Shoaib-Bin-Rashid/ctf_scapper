@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
 """
-Ultimate Universal CTF Scraper v2.0
-Auto-detects platform type and scrapes accordingly
-Works with: CTFd, picoCTF, and other platforms
+CTF challenge scraper
 
-Features:
-- Secure cookie handling (env vars, file input, Cookie Editor extension)
-- Concurrent downloads with progress bars
-- Resume capability with state tracking
-- Playwright browser fallback when API fails
-- Comprehensive error handling and retry logic
+Downloads the challenge list, descriptions and attached files of a CTF you are
+registered for, using your own session, through the platform's JSON API
+(CTFd, rCTF, picoCTF, and a Mellivora-style endpoint), and sorts them into
+one folder per category. Use it only where the event's rules allow it.
+
+- Cookies from -c, @file or the CTF_COOKIES environment variable; Bearer token with -t
+- Concurrent downloads, retries, optional rate limit
+- Resume with --skip-existing (state file in the output folder)
+- Optional Playwright mode (--browser) for manual login
 
 Usage:
     python3 ctf_scraper.py "URL" [OPTIONS]
@@ -176,17 +177,23 @@ class UniversalCTFScraper:
         # Initialize session
         self.session = requests.Session()
         
-        # Parse and set cookies
-        if cookies_str:
-            self.cookies = self._parse_cookies(cookies_str)
-            self.session.cookies.update(self.cookies)
-        else:
-            self.cookies = {}
-        
         # Extract base URL and domain
         parsed = urlparse(url)
         self.base_url = f"{parsed.scheme}://{parsed.netloc}"
         self.domain = parsed.netloc
+
+        # Parse and set cookies, bound to the CTF host so they are never sent
+        # to another site (file CDN, redirect target, link in a description)
+        if cookies_str:
+            self.cookies = self._parse_cookies(cookies_str)
+            host = parsed.hostname or ''
+            for key, value in self.cookies.items():
+                if '.' in host:
+                    self.session.cookies.set(key, value, domain=host)
+                else:  # single-label hosts such as localhost cannot carry a cookie domain
+                    self.session.cookies.set(key, value)
+        else:
+            self.cookies = {}
         
         # Set up headers using runtime-detected User-Agent
         self.session.headers.update({
@@ -225,6 +232,7 @@ class UniversalCTFScraper:
     def _save_json_manifest(self) -> None:
         """Write index.json to the output root — machine-readable challenge list."""
         manifest_path = self.output_dir / 'index.json'
+        self.output_dir.mkdir(parents=True, exist_ok=True)
         with open(manifest_path, 'w', encoding='utf-8') as f:
             json.dump({
                 'version': __version__,
@@ -271,7 +279,7 @@ class UniversalCTFScraper:
         try:
             resp = self.session.get(
                 urljoin(self.base_url, '/api/v1/challs'), timeout=self.timeout)
-            if resp.status_code == 200 and resp.content:
+            if resp.content:  # a missing token answers 401 with kind=badToken
                 data = resp.json()
                 if isinstance(data, dict) and data.get('kind') in (
                         'goodChallenge', 'badToken', 'goodChallenges'):
@@ -455,17 +463,19 @@ class UniversalCTFScraper:
                     return None
         return None
     
-    def _download_files_concurrent(self, files: List[str], output_folder: Path):
-        """Download files concurrently with progress bar"""
+    def _download_files_concurrent(self, files: List[str], output_folder: Path,
+                                   names: Optional[List[str]] = None):
+        """Download files concurrently; names, if given, are the file names to save as"""
         if not files:
             return
         
         self.logger.info(f"  📥 Downloading {len(files)} file(s)...")
+        names = names or [None] * len(files)
         
         with ThreadPoolExecutor(max_workers=self.max_workers) as executor:
             futures = {
-                executor.submit(self._download_file, file_url, output_folder): file_url
-                for file_url in files
+                executor.submit(self._download_file, file_url, output_folder, name): file_url
+                for file_url, name in zip(files, names)
             }
             
             for future in as_completed(futures):
@@ -482,12 +492,14 @@ class UniversalCTFScraper:
                     with self._lock:
                         self.stats['failed_files'] += 1
     
-    def _download_file(self, file_url: str, output_folder: Path) -> bool:
-        """Download a single file with progress bar and integrity check."""
+    def _download_file(self, file_url: str, output_folder: Path, file_name: Optional[str] = None) -> bool:
+        """Download a single file and check its size against Content-Length."""
+        file_name = self._sanitize_filename(file_name or urlparse(file_url).path.split('/')[-1])
         try:
             file_full_url = urljoin(self.base_url, file_url)
-            file_name = file_url.split('/')[-1].split('?')[0]
             file_path = output_folder / file_name
+            # Files hosted elsewhere get no Authorization header (cookies are host-bound already)
+            headers = None if urlparse(file_full_url).netloc == self.domain else {'Authorization': None}
 
             # Skip if exists and skip_existing is enabled
             if self.skip_existing and file_path.exists():
@@ -498,7 +510,7 @@ class UniversalCTFScraper:
             for attempt in range(3):
                 try:
                     self._rate_limiter.wait()
-                    resp = self.session.get(file_full_url, timeout=self.timeout * 2, stream=True)
+                    resp = self.session.get(file_full_url, timeout=self.timeout * 2, stream=True, headers=headers)
                     resp.raise_for_status()
                     
                     # Get total size
@@ -514,6 +526,8 @@ class UniversalCTFScraper:
                         self.logger.warning(f"     ⚠️  Size mismatch for {file_name}")
                         if attempt < 2:
                             continue
+                        file_path.unlink()
+                        return False
                     
                     self.logger.info(f"     ✓ {file_name}")
                     return True
@@ -540,7 +554,7 @@ class UniversalCTFScraper:
             f.write(f"Solves    : {info.get('solves', 'N/A')}\n")
             if info.get('author'):
                 f.write(f"Author    : {info['author']}\n")
-            tags = info.get('tags', [])
+            tags = info['tags'] = self._tag_names(info.get('tags', []))
             if tags:
                 f.write(f"Tags      : {', '.join(tags)}\n")
             f.write(f"\n{'='*60}\nDESCRIPTION\n{'='*60}\n{description}\n")
@@ -686,9 +700,7 @@ class UniversalCTFScraper:
             if isinstance(event, dict):
                 event = event.get('name', 'Unknown')
             
-            tags = challenge.get('tags', [])
-            if tags and isinstance(tags[0], dict):
-                tags = [tag.get('name', '') for tag in tags]
+            tags = self._tag_names(challenge.get('tags', []))
             
             # Fetch full challenge details from API
             description, hints, files_urls = self._fetch_picoctf_challenge_details_api(chal_id)
@@ -724,12 +736,27 @@ class UniversalCTFScraper:
                     for i, hint in enumerate(hints, 1):
                         f.write(f"{i}. {hint}\n")
             
+            with self._lock:
+                self._manifest.append({
+                    'name':        name,
+                    'category':    category,
+                    'points':      challenge.get('event_points', 0),
+                    'solves':      challenge.get('users_solved', 0),
+                    'author':      challenge.get('author', ''),
+                    'tags':        tags,
+                    'description': description,
+                    'files':       files_urls,
+                    'folder':      str(challenge_folder.relative_to(self.output_dir)),
+                })
+
             # Download files
             if files_urls:
                 files_folder = challenge_folder / 'files'
                 files_folder.mkdir(exist_ok=True)
                 for file_url in files_urls:
-                    self._download_file(file_url, files_folder)
+                    ok = self._download_file(file_url, files_folder)
+                    with self._lock:
+                        self.stats['downloaded_files' if ok else 'failed_files'] += 1
             
             with self._lock:
                 self.state.mark_completed(chal_id)
@@ -737,6 +764,9 @@ class UniversalCTFScraper:
             
         except Exception as e:
             self.logger.error(f"  ❌ Error: {e}")
+            if 'chal_id' in locals():
+                with self._lock:
+                    self.state.mark_failed(chal_id)
             return False
     
     def _sanitize_url_name(self, name: str) -> str:
@@ -772,13 +802,13 @@ class UniversalCTFScraper:
             hints = []
             for hint in data.get('hints', []):
                 if isinstance(hint, str) and hint:
-                    hint_text = BeautifulSoup(hint, 'html.parser').get_text(strip=True)
+                    hint_text = ' '.join(BeautifulSoup(hint, 'html.parser').get_text().split())
                     if hint_text:
                         hints.append(hint_text)
                 elif isinstance(hint, dict):
                     raw = hint.get('hint', hint.get('body', hint.get('text', '')))
                     if raw:
-                        hints.append(BeautifulSoup(raw, 'html.parser').get_text(strip=True))
+                        hints.append(' '.join(BeautifulSoup(raw, 'html.parser').get_text().split()))
 
             return description, hints, file_urls
 
@@ -808,13 +838,16 @@ class UniversalCTFScraper:
         try:
             resp = self.session.get(
                 urljoin(self.base_url, '/api/v1/challs'), timeout=self.timeout)
-            resp.raise_for_status()
-            data = resp.json()
+            try:
+                data = resp.json()
+            except ValueError:
+                data = {}
 
-            if data.get('kind') == 'badToken':
+            if isinstance(data, dict) and data.get('kind') == 'badToken':
                 self.logger.error(
                     "❌ rCTF: bad/missing token. Provide with --token <your_token>")
                 return False
+            resp.raise_for_status()
 
             challenges = data.get('data', [])
             self.stats['total'] = len(challenges)
@@ -888,7 +921,7 @@ class UniversalCTFScraper:
             })
 
             if file_urls:
-                self._download_files_concurrent(file_urls, challenge_folder)
+                self._download_files_concurrent(file_urls, challenge_folder, file_names)
 
             with self._lock:
                 self.state.mark_completed(chal_id)
@@ -1009,6 +1042,17 @@ class UniversalCTFScraper:
             "❌ Platform not recognized. Try --browser for manual login.")
         return False
     
+    @staticmethod
+    def _tag_names(tags) -> List[str]:
+        """Tags arrive as strings or as {"value": ...} / {"name": ...} objects."""
+        names = []
+        for tag in tags or []:
+            if isinstance(tag, dict):
+                tag = tag.get('value') or tag.get('name') or ''
+            if tag:
+                names.append(str(tag))
+        return names
+
     @staticmethod
     def _sanitize_filename(filename: str) -> str:
         """Sanitize filename for safe filesystem usage"""
@@ -1260,6 +1304,9 @@ def get_cookies_securely() -> Optional[str]:
         print("✅ Using cookies from CTF_COOKIES environment variable")
         return cookies
 
+    if not sys.stdin.isatty():
+        return None
+
     # Prompt user with clear instructions
     print("\n🔐 No cookies found. How to get them:\n")
     print("  Method 1 — Cookie Editor Extension (EASIEST) ⭐")
@@ -1283,7 +1330,7 @@ def get_cookies_securely() -> Optional[str]:
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description=f'Ultimate Universal CTF Scraper v{__version__}',
+        description=f'CTF challenge scraper v{__version__}',
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Getting Cookies (EASIEST METHOD ⭐):
@@ -1293,11 +1340,11 @@ Getting Cookies (EASIEST METHOD ⭐):
   4. Use with -c flag: -c "session=xxx; cf_clearance=yyy"
 
 Supported platforms (auto-detected):
-  CTFd      → most CTFs (0xFun, BitSkrieg, HackTheBox CTF, ...)
-  picoCTF   → play.picoctf.org
-  rCTF      → redpwn, utctf, irisctf, squarectf, ... (needs --token)
-  Mellivora → some EU CTFs
-  Any       → use --browser for manual login
+  CTFd      → /api/v1/challenges
+  picoCTF   → /api/challenges/
+  rCTF      → /api/v1/challs (needs --token)
+  Mellivora → /api/challenges.php (untested against a live instance)
+  Other     → --browser lists challenge names after a manual login
 
 Examples:
   # CTFd (Cookie Editor method)
@@ -1346,7 +1393,7 @@ Examples:
         sys.exit(1)
 
     print("\n" + "="*60)
-    print(f"🎯 ULTIMATE UNIVERSAL CTF SCRAPER v{__version__}")
+    print(f"🎯 CTF SCRAPER v{__version__}")
     print("="*60)
 
     try:
@@ -1382,7 +1429,7 @@ Examples:
         success = scraper.scrape()
 
         # Offer browser fallback if API scraping failed
-        if not success:
+        if not success and sys.stdin.isatty():
             print("\n" + "="*60)
             print("⚠️  API SCRAPING FAILED")
             print("="*60)

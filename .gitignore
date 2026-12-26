@@ -48,3 +48,9 @@ secrets.yaml
 .pytest_cache/
 htmlcov/
 .coverage
+
+# Environments, tokens, manifests written by the tool
+.venv/
+.env
+index.json
+!tests/fixtures/*.json
