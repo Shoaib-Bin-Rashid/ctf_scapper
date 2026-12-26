@@ -38,7 +38,7 @@ environment variable or `-c @file` over typing them on the command line.
 
 ## Install
 
-Python 3.9 or newer.
+Python 3.11 or newer.
 
 ```bash
 git clone https://github.com/Shoaib-Bin-Rashid/ctf_scapper.git
@@ -130,7 +130,7 @@ It covers:
   the Playwright page object
 - the command line: option handling, environment cookies, non-interactive runs
 
-CI runs the suite on Python 3.9, 3.11 and 3.12 on every push and pull request.
+CI runs the suite on Python 3.11, 3.12 and 3.13 on every push and pull request.
 
 ## Limits
 
