@@ -1,0 +1,20 @@
+{
+  "/api/challenges/?page=1": {"count": 5, "results": [
+    {"id": 11, "name": "Obedient Cat", "category": {"id": 1, "name": "General Skills"}, "difficulty": 1,
+     "event_points": 5, "users_solved": 1000, "author": "setter", "event": {"name": "Practice"},
+     "tags": [{"name": "beginner"}]},
+    {"id": 12, "name": "Mod 26", "category": {"id": 2, "name": "Cryptography"}, "difficulty": 1,
+     "event_points": 10, "users_solved": 900, "author": "setter", "event": null, "tags": []}
+  ]},
+  "/api/challenges/?page=2": {"count": 5, "results": [
+    {"id": 13, "name": "Wave a flag", "category": {"id": 1, "name": "General Skills"}, "tags": []},
+    {"id": 14, "name": "Nice netcat", "category": {"id": 1, "name": "General Skills"}, "tags": []}
+  ]},
+  "/api/challenges/?page=3": {"count": 5, "results": [
+    {"id": 15, "name": "Static ain't always noise", "category": {"id": 1, "name": "General Skills"}, "tags": []}
+  ]},
+  "/api/challenges/11/instance/": {
+    "description": "<p>This file has a flag in plain sight. <a href='/static/abc123/flag'>Download flag</a>.</p>",
+    "hints": ["<p>Any hints about entering a command into the Terminal?</p>", {"hint": "<i>cat</i> it"}]
+  }
+}

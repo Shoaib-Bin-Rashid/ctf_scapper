@@ -1,0 +1,18 @@
+{
+  "kind": "goodChallenges",
+  "message": "The retrieval of challenges was successful.",
+  "data": [
+    {
+      "id": "pwn-ret2win", "name": "ret2win", "category": "pwn", "author": "setter",
+      "description": "Jump to <code>win()</code>.", "points": 480, "solves": 12,
+      "files": [
+        {"name": "ret2win.tar.gz", "url": "https://files.cdn.test/uploads/9f8e7d/blob"},
+        {"name": "notes.txt", "url": "/uploads/local/notes.txt"}
+      ]
+    },
+    {
+      "id": "misc-sanity", "name": "sanity", "category": "misc", "author": "setter",
+      "description": "Read the rules.", "points": 1, "solves": 300, "files": []
+    }
+  ]
+}
